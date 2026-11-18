@@ -11,6 +11,15 @@ const PORT = process.env.PORT || 3000;
 // chave por usuário, veja o comentário em getApiKeyFromRequest() abaixo.
 const DEFAULT_API_KEY = process.env.FIELD_CONTROL_API_KEY;
 
+// Proteção de acesso: o endpoint MCP só responde num caminho secreto,
+// definido pela variável de ambiente MCP_SECRET (mínimo 32 caracteres).
+const MCP_SECRET = process.env.MCP_SECRET;
+if (!MCP_SECRET || MCP_SECRET.length < 32 || !/^[A-Za-z0-9_-]+$/.test(MCP_SECRET)) {
+  console.error("MCP_SECRET ausente, curta (mínimo 32) ou com caracteres inválidos (use letras, números, - ou _). Servidor não iniciado.");
+  process.exit(1);
+}
+const MCP_PATH = `/mcp-${MCP_SECRET}`;
+
 function getApiKeyFromRequest(req) {
   // Opção simples: todos usam a mesma chave (definida na variável de ambiente
   // do servidor). Se quiser permitir que cada usuário use sua própria chave,
@@ -72,35 +81,7 @@ function buildServer(apiKey) {
     }
   );
 
-  server.tool(
-    "criar_cliente",
-    "Cria um novo cliente no Field Control.",
-    {
-      name: z.string(),
-      documentNumber: z.string().optional().describe("CPF/CNPJ somente números"),
-      code: z.string().optional(),
-      notes: z.string().optional(),
-      address: z
-        .object({
-          zipCode: z.string().optional(),
-          street: z.string().optional(),
-          number: z.string().optional(),
-          neighborhood: z.string().optional(),
-          complement: z.string().optional(),
-          city: z.string(),
-          state: z.string(),
-          coords: z.object({ latitude: z.number(), longitude: z.number() }),
-        })
-        .describe("Endereço do cliente (cidade, estado e coordenadas são obrigatórios)"),
-    },
-    async (args) => {
-      try {
-        return asText(await client.createCustomer(args));
-      } catch (e) {
-        return asError(e);
-      }
-    }
-  );
+  // (criar_cliente removido: modo somente leitura)
 
   // ---------- Colaboradores ----------
   server.tool(
@@ -171,32 +152,7 @@ function buildServer(apiKey) {
     }
   );
 
-  server.tool(
-    "criar_solicitacao",
-    "Cria uma nova solicitação de serviço (ticket).",
-    {
-      name: z.string().describe("Nome de quem solicita"),
-      subject: z.string().describe("Assunto"),
-      message: z.string().describe("Mensagem/descrição do pedido"),
-      contactEmail: z.string().email().optional(),
-      contactPhone: z.string().optional(),
-      customerId: z.string().optional(),
-    },
-    async ({ name, subject, message, contactEmail, contactPhone, customerId }) => {
-      try {
-        const payload = {
-          name,
-          subject,
-          message,
-          contact: { email: contactEmail, phone: contactPhone },
-          ...(customerId ? { customer: { id: customerId } } : {}),
-        };
-        return asText(await client.createTicket(payload));
-      } catch (e) {
-        return asError(e);
-      }
-    }
-  );
+  // (criar_solicitacao removido: modo somente leitura)
 
   // ---------- Ordens de serviço ----------
   server.tool(
@@ -322,11 +278,11 @@ function buildServer(apiKey) {
   // ---------- Fallback genérico ----------
   server.tool(
     "chamada_generica",
-    "Faz uma chamada genérica a qualquer endpoint documentado da API do Field Control " +
+    "Faz uma consulta (somente leitura) a qualquer endpoint documentado da API do Field Control " +
       "(use apenas se nenhuma outra ferramenta cobrir o que você precisa). " +
       "Consulte https://developers.fieldcontrol.com.br/ para endpoints e payloads.",
     {
-      method: z.enum(["GET", "POST", "PUT", "DELETE"]),
+      method: z.enum(["GET"]).describe("Somente leitura: apenas GET é permitido"),
       path: z.string().describe('Ex: "/products-services" ou "/orders/ID/comments"'),
       query: z.record(z.string()).optional(),
       body: z.record(z.any()).optional(),
@@ -347,7 +303,7 @@ const app = express();
 app.use(express.json());
 app.use((req, res, next) => {
   console.log(
-    `[req] ${new Date().toISOString()} ${req.method} ${req.path} session=${req.header(
+    `[req] ${new Date().toISOString()} ${req.method} ${req.path.startsWith(MCP_PATH) ? "/mcp-[secreto]" : req.path} session=${req.header(
       "mcp-session-id"
     )}`
   );
@@ -409,16 +365,16 @@ async function handleMcpRequest(req, res) {
 }
 
 // POST: initialize e chamadas de ferramentas/mensagens
-app.post("/mcp", handleMcpRequest);
+app.post(MCP_PATH, handleMcpRequest);
 
 // GET: stream de notificações do servidor para uma sessão já existente
-app.get("/mcp", handleMcpRequest);
+app.get(MCP_PATH, handleMcpRequest);
 
 // DELETE: encerramento explícito de sessão
-app.delete("/mcp", handleMcpRequest);
+app.delete(MCP_PATH, handleMcpRequest);
 
 app.get("/", (_req, res) => {
-  res.send("Field Control MCP server está no ar. Endpoint MCP: POST /mcp");
+  res.send("OK");
 });
 
 app.listen(PORT, () => {
