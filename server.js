@@ -275,6 +275,88 @@ function buildServer(apiKey) {
     }
   );
 
+  // ---------- Formulário completo (com respostas e links das fotos) ----------
+  server.tool(
+    "obter_formulario_da_os",
+    "Recupera um formulário respondido de uma OS com todas as perguntas e respostas " +
+      "(forma de pagamento, checklist, observações, assinatura e links das fotos). " +
+      "Use os ids retornados por listar_formularios_da_os.",
+    {
+      orderId: z.string().describe("id da OS"),
+      formId: z.string().describe("id do formulário"),
+    },
+    async ({ orderId, formId }) => {
+      try {
+        const form = await client.raw({
+          method: "GET",
+          path: `/orders/${orderId}/forms/${formId}`,
+        });
+        // Enxuga a resposta: tira a lista de opções, que é longa e não ajuda.
+        if (form && Array.isArray(form.questions)) {
+          form.questions = form.questions.map(({ options, ...q }) => q);
+        }
+        return asText(form);
+      } catch (e) {
+        return asError(e);
+      }
+    }
+  );
+
+  // ---------- Ver fotos dos formulários ----------
+  const FOTO_PREFIXO = "https://s3.amazonaws.com/attachments.fieldcontrol.com.br/";
+  const FOTO_MAX_BYTES = 4.5 * 1024 * 1024;
+
+  server.tool(
+    "ver_foto",
+    "Baixa e mostra fotos anexadas nas OS do Field Control (telhado, aterramento, conexão CA, " +
+      "multímetro, comprovante, assinatura etc.). Recebe os links que aparecem nas respostas " +
+      "dos formulários (obter_formulario_da_os). Até 4 fotos por chamada.",
+    {
+      urls: z
+        .array(z.string())
+        .min(1)
+        .max(4)
+        .describe("Links das fotos (começam com " + FOTO_PREFIXO + ")"),
+    },
+    async ({ urls }) => {
+      const content = [];
+      for (const url of urls) {
+        if (!url.startsWith(FOTO_PREFIXO)) {
+          content.push({ type: "text", text: `Link recusado (não é anexo do Field Control): ${url}` });
+          continue;
+        }
+        try {
+          const res = await fetch(url);
+          if (!res.ok) {
+            content.push({ type: "text", text: `Não consegui baixar (${res.status}): ${url}` });
+            continue;
+          }
+          const tipo = (res.headers.get("content-type") || "").split(";")[0].trim();
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.length > FOTO_MAX_BYTES) {
+            content.push({ type: "text", text: `Arquivo grande demais (${(buf.length / 1048576).toFixed(1)} MB) para mostrar: ${url}` });
+            continue;
+          }
+          let mimeType = tipo;
+          if (!mimeType.startsWith("image/")) {
+            if (/\.jpe?g$/i.test(url)) mimeType = "image/jpeg";
+            else if (/\.png$/i.test(url)) mimeType = "image/png";
+            else if (/\.webp$/i.test(url)) mimeType = "image/webp";
+          }
+          if (mimeType.startsWith("image/")) {
+            content.push({ type: "text", text: `Foto: ${url}` });
+            content.push({ type: "image", data: buf.toString("base64"), mimeType });
+          } else {
+            content.push({ type: "text", text: `Arquivo não é imagem (${tipo || "tipo desconhecido"}), abra pelo link: ${url}` });
+          }
+        } catch (e) {
+          content.push({ type: "text", text: `Erro ao baixar ${url}: ${e.message}` });
+        }
+      }
+      return { content };
+    }
+  );
+
   // ---------- Fallback genérico ----------
   server.tool(
     "chamada_generica",
