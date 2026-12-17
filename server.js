@@ -425,7 +425,7 @@ async function handleMcpRequest(req, res) {
       // Sessão informada mas desconhecida por este processo (ex: o servidor
       // reiniciou/redeployou e perdeu a sessão em memória) e a requisição
       // não é um initialize. Respondemos com erro para o cliente reconectar.
-      res.status(400).json({
+      res.status(404).json({
         jsonrpc: "2.0",
         error: {
           code: -32000,
