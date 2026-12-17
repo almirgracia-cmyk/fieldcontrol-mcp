@@ -14,6 +14,7 @@ export class FieldControlClient {
 
   async request(method, path, { query, body } = {}) {
     const url = new URL(BASE_URL + path);
+    if (url.origin !== BASE_URL) throw new Error("Caminho inválido");
     if (query) {
       for (const [key, value] of Object.entries(query)) {
         if (value !== undefined && value !== null && value !== "") {
